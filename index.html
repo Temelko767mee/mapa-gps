@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mapa-gps</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; font: 16px/1.4 system-ui, sans-serif; color: #16241c; background: #f3f6f1; }
+  #map { flex: 1; min-height: 0; }
+  .panel { padding: 14px 16px 18px; border-top: 3px solid #1d6b45; }
+  dl { display: flex; gap: 28px; margin: 0 0 12px; }
+  dt { font-size: 13px; color: #52645a; }
+  dd { margin: 0; font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { font: inherit; padding: 10px 16px; border-radius: 6px; border: 1px solid #1d6b45; background: #fff; color: #1d6b45; cursor: pointer; }
+  button.main { background: #1d6b45; color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible { outline: 3px solid #e0a526; outline-offset: 2px; }
+  #status { margin: 10px 0 0; font-size: 14px; color: #52645a; }
+</style>
+</head>
+<body>
+<div id="map" aria-label="Map"></div>
+<section class="panel">
+  <dl>
+    <div><dt>Distance</dt><dd id="distance">0 m</dd></div>
+    <div><dt>Points</dt><dd id="points">0</dd></div>
+    <div><dt>Accuracy</dt><dd id="accuracy">–</dd></div>
+  </dl>
+  <div class="buttons">
+    <button class="main" id="toggle">Start recording</button>
+    <button id="save" disabled>Save GPX</button>
+    <button id="clear" disabled>Clear</button>
+  </div>
+  <p id="status" role="status">Press Start and allow location access.</p>
+</section>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="track.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const map = L.map("map").setView([41.6, 21.7], 8);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  }).addTo(map);
+  const line = L.polyline([], { color: "#d1440c", weight: 5 }).addTo(map);
+  let points = [], marker = null, watchId = null;
+
+  function render() {
+    const m = Track.totalDistance(points);
+    $("distance").textContent = m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(2)} km`;
+    $("points").textContent = points.length;
+    $("save").disabled = $("clear").disabled = !points.length;
+    $("toggle").textContent = watchId === null ? "Start recording" : "Stop recording";
+    line.setLatLngs(points.map((p) => [p.lat, p.lon]));
+  }
+
+  function onPosition({ coords, timestamp }) {
+    const p = { lat: coords.latitude, lon: coords.longitude, accuracy: coords.accuracy, time: timestamp };
+    $("accuracy").textContent = `±${Math.round(p.accuracy)} m`;
+    if (marker) marker.setLatLng([p.lat, p.lon]);
+    else marker = L.circleMarker([p.lat, p.lon], { radius: 8, color: "#fff", weight: 3, fillColor: "#1d6b45", fillOpacity: 1 }).addTo(map);
+    map.setView([p.lat, p.lon], Math.max(map.getZoom(), 16));
+    if (Track.shouldAdd(points, p)) points.push(p);
+    $("status").textContent = p.accuracy > 50 ? "Waiting for a more accurate GPS signal." : "Recording. Keep this page open.";
+    render();
+  }
+
+  function stop(message) {
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+    $("status").textContent = message;
+    render();
+  }
+
+  $("toggle").onclick = () => {
+    if (watchId !== null) return stop("Stopped. Start again to continue the same track.");
+    if (!navigator.geolocation) return stop("This browser does not support location.");
+    $("status").textContent = "Looking for your position…";
+    watchId = navigator.geolocation.watchPosition(
+      onPosition,
+      (e) => e.code === 1
+        ? stop("Location access is blocked. Allow it in the browser settings and try again.")
+        : ($("status").textContent = "No GPS signal yet. Still trying…"),
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
+    );
+    render();
+  };
+  $("clear").onclick = () => {
+    if (!confirm("Clear the recorded track?")) return;
+    points = [];
+    render();
+  };
+  $("save").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([Track.toGpx(points)], { type: "application/gpx+xml" }));
+    a.download = `track-${new Date().toISOString().slice(0, 10)}.gpx`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+</script>
+</body>
+</html>
